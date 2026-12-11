@@ -1040,17 +1040,20 @@ const M = require('../../lib/money');
 const P = require('../../lib/pricing');
 
 const ROLES = {
-  channel: {label:'销售商',tabs:[
-    {key:'shelf',label:'货架',icon:'layers'}, {key:'orders',label:'订单',icon:'doc'}, {key:'me',label:'门店',icon:'user'}]},
-  supplier: {label:'供应商',tabs:[
-    {key:'products',label:'产品',icon:'box'}, {key:'orders',label:'订单',icon:'doc'}, {key:'work',label:'工作台',icon:'grid'}]},
-  staff: {label:'业务员',tabs:[
-    {key:'market',label:'选品',icon:'bag'}, {key:'myclients',label:'客户',icon:'users'}, {key:'me',label:'我的',icon:'user'}]},
+  channel:{label:'门店负责人',tabs:[
+    {key:'market',label:'采购选货',icon:'bag'},{key:'shelf',label:'本店货架',icon:'layers'},
+    {key:'orders',label:'门店订单',icon:'doc'},{key:'me',label:'门店管理',icon:'user'}]},
+  supplier:{label:'供应商',tabs:[
+    {key:'orders',label:'接单',icon:'doc'},{key:'products',label:'供货',icon:'box'},
+    {key:'trips',label:'团期余位',icon:'cal'}]},
+  staff:{label:'业务员',tabs:[
+    {key:'myclients',label:'跟客户',icon:'users'},{key:'market',label:'选线路',icon:'bag'},
+    {key:'orders',label:'我的报单',icon:'doc'}]},
 };
 const PRIMARY_PARENT = {
-  channel:{market:'shelf',clients:'me',income:'me'},
-  supplier:{trips:'products'},
-  staff:{commission:'me',promo:'me'},
+  channel:{clients:'me',income:'me'},
+  supplier:{work:'orders',statementSup:'orders'},
+  staff:{commission:'orders',promo:'market',me:'orders'},
 };
 
 const TYPES = [
@@ -1067,8 +1070,8 @@ const CLIENT_TAGS = ['全部', '亲子', '银发', '企业', '摄影', '闺蜜�
 Page({
   data: {
     role: 'staff',
-    page: 'market',
-    tab: 'market',
+    page: 'myclients',
+    tab: 'myclients',
     tabs: ROLES.staff.tabs,
     roleLabel: '业务员',
     types: TYPES,
@@ -1210,6 +1213,7 @@ Page({
       } else if (p === 'statementSup') d.statement = this.statementData(db, 'supplier');
     } else {
       if (p === 'myclients') this.renderMyClients(d);
+      else if (p === 'orders') d.orders=S.ordersFor(db,'staff','st_1',this.data.orderStatus).map(o=>({id:o.id,no:o.no,status:o.status,statusText:o.statusText,title:o.title,cover:o.cover,qty:o.qty,dateText:o.dateText,totalText:o.totalText,commissionText:o.commissionText,contactName:o.contactName}));
       else if (p === 'market') this.renderMarket(d);
       else if (p === 'client') d.client = S.clientDetail(db, this.data.clientId);
       else if (p === 'product') d.detail = S.detail(db, this.data.productId, 'staff');
@@ -1318,7 +1322,7 @@ Page({
     const active = db.products.filter(p => p.status === 'on');
     const openTrips = db.trips.filter(t => t.status === 'open');
     const avgRate = active.length ? active.reduce((s, p) => s + p.commissionRate, 0) / active.length : 0;
-    d.items = list;
+    d.items = list.map(item=>({...item,listed:db.shelf.includes(item.id)})).filter(item=>!this.data.pendingClient||item.listed);
     d.hero = list[0] || null;
     d.stats = {
       products: active.length,
@@ -1454,9 +1458,9 @@ Page({
     if (!role || !ROLES[role]) return;
     S.selectShop(this.db,this.db.shopKey,role==='supplier');
     S.save(this.db);
-    const first = role==='staff'?'market':ROLES[role].tabs[0].key;
+    const first = ROLES[role].tabs[0].key;
     this.productSource=null;
-    this.setData({ role, expandedTools:false,sheet:'',pendingClient:null,contactName:'',contactPhone:'',detail:null,tripId:'',promoInput:'', page: first, tab: first, productId: '', clientId: '', q: '', type: 'all', clientTag: '全部' }, () => this.render());
+    this.setData({ role, orderStatus:role==='supplier'?'pending':'all',expandedTools:false,sheet:'',pendingClient:null,contactName:'',contactPhone:'',detail:null,tripId:'',promoInput:'', page: first, tab: first, productId: '', clientId: '', q: '', type: 'all', clientTag: '全部' }, () => this.render());
     wx.pageScrollTo({ scrollTop: 0, duration: 0 });
     this.toast('已切换为' + ROLES[role].label);
   },
@@ -1478,7 +1482,7 @@ Page({
   toggleTools() {this.setData({expandedTools:!this.data.expandedTools});},
   tapTab(e) {
     const key = e.currentTarget.dataset.key;
-    this.setData({ expandedTools:false,page: key, tab: key, productId: '', clientId: '' }, () => this.render());
+    this.setData({ pendingClient:null,expandedTools:false,page: key, tab: key, productId: '', clientId: '' }, () => this.render());
     wx.pageScrollTo({ scrollTop: 0, duration: 0 });
   },
 
@@ -1545,22 +1549,12 @@ Page({
     });
   },
 
-  addShelf() {
-    if (!this.canAllow(['channel'])) return;
-    const id = this.data.productId;
-    const db = this.db;
-    if (db.shelf.indexOf(id) < 0) db.shelf.push(id);
-    S.save(db);
-    this.setData({ sheet: 'order', sheetTitle: '已加入货架' });
-    this.render();
-    this.toast('已加入货架');
-    setTimeout(() => this.setData({ sheet: '' }), 800);
-  },
-
   startOrder() {
     if (!this.canAllow(['staff', 'channel'])) return;
     if (!this.data.tripId) return this.toast('请先选择出发团期');
     const pc = this.data.pendingClient;
+    if(!this.db.shelf.includes(this.data.productId))return this.toast('请从本店货架选品');
+    if(this.data.role==='channel'&&!pc)return this.toast('请从客户档案发起代录');
     this.setData({
       sheet: 'order',
       name: pc ? pc.name : '',
@@ -1597,29 +1591,31 @@ Page({
 
   submitOrder() {
     if (!this.canAllow(['staff', 'channel'])) return;
+    if(!this.db.shelf.includes(this.data.productId))return this.toast('产品不在本店货架');
+    if(this.data.role==='channel'&&!this.data.pendingClient)return this.toast('请先选择代录客户');
     const name = (this.data.name || '').trim();
     const phone = (this.data.phone || '').replace(/[\s-]/g, '');
     if (!name) return this.toast('请填写联系人姓名');
     if (!/^1\d{10}$/.test(phone)) return this.toast('请填写 11 位手机号');
     const res = S.createOrder(this.db, {
       tripId: this.data.tripId, qty: this.data.qty, contactName: name, contactPhone: phone,
-      staffId: 'st_1', promoCode: (this.data.promoInput || '').trim(),
+      staffId: this.data.pendingClient?.ownerId || 'st_1', promoCode: (this.data.promoInput || '').trim(),
       placedBy: this.data.role === 'channel' ? 'channel' : 'staff',
       placedByName: this.data.role === 'channel' ? this.data.channelOwner : '',
     });
     if (res.error) return this.toast(res.message);
     S.save(this.db);
-    this.setData({ sheet: '', qty: 1, promoInput: '', pendingClient: null });
+    this.setData({ page:'orders',tab:'orders',orderStatus:'pending',sheet: '', qty: 1, promoInput: '', pendingClient: null },()=>this.render());
     this.toast('已提交，等待供应商确认');
     this.render();
   },
 
   /** 销售商从客户档案发起代录：记住客户，跳到线路库选品 */
   bookForClient(e) {
-    if (!this.canAllow(['channel'])) return;
+    if (!this.canAllow(['staff','channel'])) return;
     const c = this.data.client;
     if (!c) return;
-    this.setData({ pendingClient: { name: c.name, phone: c.phone }, page: 'market', tab: 'market' });
+    this.setData({ pendingClient: { name: c.name, phone: c.phone, ownerId:(this.db.clients.find(row=>row.id===c.id)||{}).ownerId }, page: 'market', tab: 'market' });
     this.render();
     this.toast('请选择线路，为 ' + c.name + ' 下单');
   },
@@ -1934,15 +1930,19 @@ Page({
   savePrice() {
     if (!this.canAllow(['channel'])) return;
     const cent = M.toCent(this.data.priceText);
+    if(!/^\d+(?:\.\d{1,2})?$/.test(String(this.data.priceText).trim()))return this.toast('请输入有效售价');
     const db = this.db;
     const p = S.product(db, this.data.productId);
     if (!p) return;
     if (cent < p.settleCent) return this.toast('卖价不能低于同行结算价 ¥' + M.fmt(p.settleCent));
+    if(p.status!=='on')return this.toast('供应商已下架');
     db.priceOverrides[p.id] = cent;
+    if(!db.shelf.includes(p.id))db.shelf.push(p.id);
     S.save(db);
     this.setData({ sheet: '' });
     this.render();
-    this.toast('已改价，货架同步');
+    this.setData({page:'shelf',tab:'shelf'},()=>this.render());
+    this.toast('售价已保存，本店在售');
   },
 
   orderStatusPick(e) {
@@ -2307,7 +2307,7 @@ Page({
     S.save(db);
     this.setData({ page: 'products', tab: 'products' });
     this.render();
-    this.toast('已发布并上架');
+    this.toast('供货线路已发布，门店可选货');
   },
 
   toast(msg) {
