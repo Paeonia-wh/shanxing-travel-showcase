@@ -1040,36 +1040,17 @@ const M = require('../../lib/money');
 const P = require('../../lib/pricing');
 
 const ROLES = {
-  channel: {
-    label: '销售商',
-    tabs: [
-      { key: 'market', label: '线路', icon: 'bag' },
-      { key: 'shelf', label: '在售', icon: 'layers' },
-      { key: 'clients', label: '客户', icon: 'users' },
-      { key: 'orders', label: '订单', icon: 'doc' },
-      { key: 'income', label: '结算', icon: 'wallet' },
-      { key: 'me', label: '我的', icon: 'user' },
-    ],
-  },
-  supplier: {
-    label: '供应商',
-    tabs: [
-      { key: 'work', label: '工作台', icon: 'grid' },
-      { key: 'products', label: '产品', icon: 'box' },
-      { key: 'trips', label: '行程', icon: 'cal' },
-      { key: 'orders', label: '订单', icon: 'doc' },
-    ],
-  },
-  staff: {
-    label: '业务员',
-    tabs: [
-      { key: 'market', label: '选品', icon: 'bag' },
-      { key: 'myclients', label: '客户', icon: 'users' },
-      { key: 'commission', label: '提成', icon: 'coins' },
-      { key: 'promo', label: '推广', icon: 'share' },
-      { key: 'me', label: '我的', icon: 'user' },
-    ],
-  },
+  channel: {label:'销售商',tabs:[
+    {key:'shelf',label:'货架',icon:'layers'}, {key:'orders',label:'订单',icon:'doc'}, {key:'me',label:'门店',icon:'user'}]},
+  supplier: {label:'供应商',tabs:[
+    {key:'products',label:'产品',icon:'box'}, {key:'orders',label:'订单',icon:'doc'}, {key:'work',label:'工作台',icon:'grid'}]},
+  staff: {label:'业务员',tabs:[
+    {key:'market',label:'选品',icon:'bag'}, {key:'myclients',label:'客户',icon:'users'}, {key:'me',label:'我的',icon:'user'}]},
+};
+const PRIMARY_PARENT = {
+  channel:{market:'shelf',clients:'me',income:'me'},
+  supplier:{trips:'products'},
+  staff:{commission:'me',promo:'me'},
 };
 
 const TYPES = [
@@ -1200,6 +1181,8 @@ Page({
       page: p,
       tab: this.data.tab,
       tabs: ROLES[role].tabs,
+      navParent: PRIMARY_PARENT[role][p] || p,
+      parentLabel: (ROLES[role].tabs.find(t=>t.key===PRIMARY_PARENT[role][p])||{}).label || '',
       roleLabel: ROLES[role].label,
     };
 
@@ -1472,7 +1455,8 @@ Page({
     S.selectShop(this.db,this.db.shopKey,role==='supplier');
     S.save(this.db);
     const first = role==='staff'?'market':ROLES[role].tabs[0].key;
-    this.setData({ role, sheet:'',pendingClient:null,contactName:'',contactPhone:'',detail:null,tripId:'',promoInput:'', page: first, tab: first, productId: '', clientId: '', q: '', type: 'all', clientTag: '全部' }, () => this.render());
+    this.productSource=null;
+    this.setData({ role, expandedTools:false,sheet:'',pendingClient:null,contactName:'',contactPhone:'',detail:null,tripId:'',promoInput:'', page: first, tab: first, productId: '', clientId: '', q: '', type: 'all', clientTag: '全部' }, () => this.render());
     wx.pageScrollTo({ scrollTop: 0, duration: 0 });
     this.toast('已切换为' + ROLES[role].label);
   },
@@ -1491,13 +1475,15 @@ Page({
     this.switchRole(e);
   },
 
+  toggleTools() {this.setData({expandedTools:!this.data.expandedTools});},
   tapTab(e) {
     const key = e.currentTarget.dataset.key;
-    this.setData({ page: key, tab: key, productId: '', clientId: '' }, () => this.render());
+    this.setData({ expandedTools:false,page: key, tab: key, productId: '', clientId: '' }, () => this.render());
     wx.pageScrollTo({ scrollTop: 0, duration: 0 });
   },
 
   tapItem(e) {
+    this.productSource=this.data.page;
     const id = e.currentTarget.dataset.id;
     this.setData({ page: 'product', productId: id, tripId: '', qty: 1 }, () => this.render());
     wx.pageScrollTo({ scrollTop: 0, duration: 0 });
@@ -1526,10 +1512,9 @@ Page({
   },
 
   back() {
-    const map = { product: 'market', client: this.data.role === 'staff' ? 'myclients' : 'clients' };
+    const map = { product: this.productSource || (this.data.role==='supplier'?'products':'market'), client: this.data.role === 'staff' ? 'myclients' : 'clients' };
     const page = map[this.data.page] || this.data.tab;
-    this.setData({ page, tab: page });
-    this.render();
+    this.setData({ page, tab: page },()=>this.render());
     wx.pageScrollTo({ scrollTop: 0, duration: 0 });
   },
 
