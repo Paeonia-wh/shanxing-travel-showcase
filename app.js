@@ -2342,6 +2342,7 @@ function interpolate(s,c){return s.replace(/{{(.*?)}}/g,(_,v)=>val(v,c)??'')}
 function cond(s,c){return val(s.slice(2,-2),c)}
 function renderNode(n,c,parent,loop=false){
  const [tag,a,txt,children]=n
+ if(a.bindtap==="openRoleSheet" || (a.class||"").includes("sheet==='role'"))return
  if(a['wx-for']&&!loop){(cond(a['wx-for'],c)||[]).forEach((it,i)=>{const scope=Object.create(c);scope[a['wx-for-item']||'item']=it;scope[a['wx-for-index']||'index']=i;renderNode(n,scope,parent,true)});return}
  if(a['wx-if']&&!cond(a['wx-if'],c))return
  if(tag==='template'&&a.name){templates[a.name]=children;return}
@@ -2364,7 +2365,7 @@ function renderNode(n,c,parent,loop=false){
  parent.append(el)
 }
 let page,queued=false,ime=false
-function paint(){queued=false;if(ime)return;const f=document.activeElement;const fields=[...root.querySelectorAll('input,textarea')],idx=fields.indexOf(f);const start=idx>=0?f.selectionStart:null,end=idx>=0?f.selectionEnd:null;let frag=document.createDocumentFragment();renderNode(layout,page.data,frag);root.replaceChildren(frag);if(idx>=0){let next=root.querySelectorAll('input,textarea')[idx];if(next&&next.dataset.input===f.dataset.input){next.focus({preventScroll:true});if(start!=null&&next.type!=='number')next.setSelectionRange(start,end)}}}
+function paint(){queued=false;if(ime)return;syncIdentity();const f=document.activeElement;const fields=[...root.querySelectorAll('input,textarea')],idx=fields.indexOf(f);const start=idx>=0?f.selectionStart:null,end=idx>=0?f.selectionEnd:null;let frag=document.createDocumentFragment();renderNode(layout,page.data,frag);root.replaceChildren(frag);if(idx>=0){let next=root.querySelectorAll('input,textarea')[idx];if(next&&next.dataset.input===f.dataset.input){next.focus({preventScroll:true});if(start!=null&&next.type!=='number')next.setSelectionRange(start,end)}}}
 function Page(obj){page=obj;page.setData=(patch,cb)=>{for(let [k,v] of Object.entries(patch)){let parts=k.split('.'),o=page.data;for(let key of parts.slice(0,-1))o=o[key]||(o[key]={});o[parts.at(-1)]=v}if(!queued){queued=true;queueMicrotask(paint)}if(cb)queueMicrotask(cb)};page.onLoad(Object.fromEntries(new URLSearchParams(location.search)))}
 function action(e,kind){let el=e.target.closest('[data-'+kind+']');if(!el)return;let method=el.dataset[kind];if(typeof page[method]==='function')page[method]({currentTarget:el,target:e.target,detail:{value:el.value},touches:e.touches,changedTouches:e.changedTouches})}
 root.addEventListener('click',e=>{let op=e.target.closest('[open-type]')?.getAttribute('open-type');if(op==='contact')return page.toast('客服会话请在微信小程序中体验');if(op==='share'){let path=page.onShareAppMessage().path;return wx.setClipboardData({data:location.origin+location.pathname+path.slice(path.indexOf('?'))})}action(e,'tap')})
@@ -2373,5 +2374,20 @@ for(let k of ['touchstart','touchend','touchmove'])root.addEventListener(k,e=>ac
 let file,blob;const local='tour-review:'
 function download(url,name){let a=document.createElement('a');a.href=url;a.download=name;a.click()}
 const wx={getStorageSync:k=>JSON.parse(localStorage.getItem(local+k)||'null'),setStorageSync:(k,v)=>localStorage.setItem(local+k,JSON.stringify(v)),removeStorageSync:k=>localStorage.removeItem(local+k),pageScrollTo:o=>scrollTo(0,o.scrollTop||0),onNetworkStatusChange:fn=>{for(const k of ['online','offline'])addEventListener(k,()=>fn({isConnected:navigator.onLine}))},showModal:o=>{let ok=o.showCancel===false?(alert(o.content),true):confirm(o.title+'\n'+o.content);o.success?.({confirm:ok,cancel:!ok})},setClipboardData:async o=>{try{await navigator.clipboard.writeText(o.data);o.success?.();if(!o.success)page.toast('已复制')}catch{prompt('复制内容',o.data)}},env:{USER_DATA_PATH:'演示文件'},chooseMessageFile:o=>{let i=document.createElement('input');i.type='file';i.accept='.pdf,.doc,.docx';i.onchange=()=>{file=i.files[0];if(file)o.success({tempFiles:[{name:file.name,size:file.size,path:'local'}]})};i.click()},getFileSystemManager:()=>({readFile:o=>{let r=new FileReader();r.onload=()=>o.success({data:r.result.split(',')[1]});r.onerror=o.fail;r.readAsDataURL(file)},writeFile:o=>{try{blob=new Blob([o.encoding==='base64'?Uint8Array.from(atob(o.data),c=>c.charCodeAt(0)):o.data]);if(o.filePath.endsWith('.csv'))download(URL.createObjectURL(blob),o.filePath.split('/').pop());o.success?.()}catch{ o.fail?.()}}}),openDocument:o=>download(URL.createObjectURL(blob),o.filePath.split('/').pop()),createSelectorQuery:()=>{let sel;let q={select:s=>(sel=s,q),fields:()=>q,exec:cb=>{let canvas=root.querySelector(sel);if(canvas)canvas.createImage=()=>new Image();cb([{node:canvas}])}};return q},getWindowInfo:()=>({pixelRatio:devicePixelRatio}),canvasToTempFilePath:o=>o.success({tempFilePath:o.canvas.toDataURL()}),saveImageToPhotosAlbum:o=>{download(o.filePath,'线路海报.png');o.success?.()}}
+const identity=document.querySelector('#identity'),toggle=document.querySelector('#identity-toggle'),list=document.querySelector('#identity-list'),identityLabel=document.querySelector('#identity-label')
+function closeIdentity(){list.hidden=true;toggle.setAttribute('aria-expanded','false')}
+function syncIdentity(){
+ const d=page.data
+ identity.hidden=d.page==='guest'
+ if(identity.hidden)closeIdentity()
+ identityLabel.textContent=d.role==='supplier'?'供应商':(d.shopKey==='direct'?'自营团队':'合作旅行社')+' · '+(d.role==='channel'?'负责人':'业务员')
+ for(const b of list.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.role===d.role&&(d.role==='supplier'||b.dataset.shop===d.shopKey)))
+}
+toggle.onclick=()=>{list.hidden=!list.hidden;toggle.setAttribute('aria-expanded',String(!list.hidden))}
+list.onclick=e=>{const b=e.target.closest('button');if(!b)return;closeIdentity();page.enterWorkspace({currentTarget:b});toggle.focus({preventScroll:true})}
+document.addEventListener('pointerdown',e=>{if(!identity.contains(e.target))closeIdentity()})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!list.hidden){closeIdentity();toggle.focus()}})
 req('index')
+for(const g of page.data.entryGroups){const section=document.createElement('section'),title=document.createElement('h3');title.textContent=g.title;section.append(title);for(const a of g.actions){const b=document.createElement('button');b.type='button';b.dataset.role=a.role;b.dataset.shop=g.shop;b.textContent=a.label;section.append(b)}list.append(section)}
+syncIdentity()
 
