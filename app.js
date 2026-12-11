@@ -804,6 +804,7 @@ function createOrder(db, opt) {
     const exist = db.clients.find(c => c.phone === opt.contactPhone);
     if (!exist) {
       db.clients.unshift({
+        createdAt: new Date().toISOString(),
         id: 'c' + Date.now(), name: opt.contactName, phone: opt.contactPhone,
         tags: [], source: '代客下单', totalSpentCent: 0, tripCount: 0,
         nextFollowAt: null, ownerId: sid, note: '', owner: (staff(db, sid) || {}).name,
@@ -1004,6 +1005,7 @@ function createClient(db, opt) {
   const owner = opt.ownerId || 'st_1';
   const st = staff(db, owner);
   const client = {
+    createdAt: new Date().toISOString(),
     id: 'c' + Date.now(),
     name: String(opt.name || '').trim() || '未命名客户',
     phone,
@@ -1312,10 +1314,17 @@ Page({
     };
   },
 
-  clientStats(db, ownerId) {    const list = ownerId ? db.clients.filter(c => c.ownerId === ownerId) : db.clients;
+  clientStats(db, ownerId) {
+    const now = new Date();
+    const list = ownerId ? db.clients.filter(c => c.ownerId === ownerId) : db.clients;
     return {
       total: list.length,
-      newThisMonth: 9,
+      newThisMonth: list.filter(c => {
+        // Older registered clients used their creation time as the ID suffix.
+        const timestamp = c.createdAt || (/^c\d{13}$/.test(c.id) ? Number(c.id.slice(1)) : NaN);
+        const at = new Date(timestamp);
+        return at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth();
+      }).length,
       due: list.filter(c => c.nextFollowAt && new Date(c.nextFollowAt) <= new Date()).length,
     };
   },
@@ -1340,14 +1349,9 @@ Page({
   renderClients(d) {
     const db = this.db;
     const list = S.clientList(db, { tag: this.data.clientTag, q: this.data.q });
-    const due = db.clients.filter(c => c.nextFollowAt && new Date(c.nextFollowAt) <= new Date()).length;
     d.clients = list;
     d.clientTag = this.data.clientTag;
-    d.clientStats = {
-      total: db.clients.length,
-      newThisMonth: 9,
-      due,
-    };
+    d.clientStats = this.clientStats(db);
   },
 
   renderMe(d) {
@@ -1372,11 +1376,7 @@ Page({
     const db = this.db;
     const mine = S.clientList(db, { ownerId: 'st_1' });
     d.clients = mine;
-    d.clientStats = {
-      total: mine.length,
-      newThisMonth: 9,
-      due: mine.filter(c => c.due).length,
-    };
+    d.clientStats = this.clientStats(db, 'st_1');
     d.dueList = mine.filter(c => c.due);
     d.clientTag = '全部';
     d.clientTags = CLIENT_TAGS;
@@ -1526,7 +1526,7 @@ Page({
   },
 
   back() {
-    const map = { product: 'market', client: 'clients' };
+    const map = { product: 'market', client: this.data.role === 'staff' ? 'myclients' : 'clients' };
     const page = map[this.data.page] || this.data.tab;
     this.setData({ page, tab: page });
     this.render();
@@ -1920,7 +1920,7 @@ Page({
     const promo=this.db.promotions.find(pr=>pr.staffId==='st_1');
     if(!promo)return this.toast('暂无推广产品');
     wx.setClipboardData({
-      data: '?p=' + promo.productId + '&shop=' + this.db.shopKey + '&promo=' + promo.code,
+      data: new URL('?'+new URLSearchParams({p:promo.productId,shop:this.db.shopKey,promo:promo.code}),location.href).href,
       showToast: false,
       success: () => this.toast('链接已复制'),
       fail: () => this.toast('复制失败'),
