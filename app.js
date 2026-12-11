@@ -1209,6 +1209,10 @@ Page({
       else if (p === 'trips') this.renderSupplierTrips(d);
       else if (p === 'orders') {
         d.orders = S.ordersFor(db, 'supplier', 'st_1', this.data.orderStatus);
+        const receipt=this.data.lastAccepted;
+        if(receipt && this.data.orderStatus==='booked') {
+          d.orders.sort((a,b)=>Number(b.id===receipt.id)-Number(a.id===receipt.id));
+        }
         d.orderStatus = this.data.orderStatus;
       } else if (p === 'statementSup') d.statement = this.statementData(db, 'supplier');
     } else {
@@ -1460,7 +1464,7 @@ Page({
     S.save(this.db);
     const first = ROLES[role].tabs[0].key;
     this.productSource=null;
-    this.setData({ role, orderStatus:role==='supplier'?'pending':'all',expandedTools:false,sheet:'',pendingClient:null,contactName:'',contactPhone:'',detail:null,tripId:'',promoInput:'', page: first, tab: first, productId: '', clientId: '', q: '', type: 'all', clientTag: '全部' }, () => this.render());
+    this.setData({ role, lastAccepted:null,guestFromProduct:false,orderStatus:role==='supplier'?'pending':'all',expandedTools:false,sheet:'',pendingClient:null,contactName:'',contactPhone:'',detail:null,tripId:'',promoInput:'', page: first, tab: first, productId: '', clientId: '', q: '', type: 'all', clientTag: '全部' }, () => this.render());
     wx.pageScrollTo({ scrollTop: 0, duration: 0 });
     this.toast('已切换为' + ROLES[role].label);
   },
@@ -1551,7 +1555,10 @@ Page({
 
   startOrder() {
     if (!this.canAllow(['staff', 'channel'])) return;
-    if (!this.data.tripId) return this.toast('请先选择出发团期');
+    if (!this.data.tripId) {
+      wx.pageScrollTo({selector:'#available-trips',duration:180});
+      return this.toast('请选择还有余位的出发日期');
+    }
     const pc = this.data.pendingClient;
     if(!this.db.shelf.includes(this.data.productId))return this.toast('请从本店货架选品');
     if(this.data.role==='channel'&&!pc)return this.toast('请从客户档案发起代录');
@@ -1632,9 +1639,14 @@ Page({
   openGuest() {
     const g = S.guestView(this.db, this.data.productId);
     if (!g) return this.toast('产品不存在');
-    this.setData({ page: 'guest', guest: g });
+    this.setData({ page:'guest', guest:g, guestFromProduct:true });
     this.render();
     wx.pageScrollTo({ scrollTop: 0, duration: 0 });
+  },
+
+  returnFromGuest() {
+    if(!this.data.guestFromProduct)return;
+    this.setData({page:'product',guestFromProduct:false},()=>this.render());
   },
 
   copyGuest() {
@@ -1945,6 +1957,12 @@ Page({
     this.toast('售价已保存，本店在售');
   },
 
+  viewAccepted() {
+    const receipt=this.data.lastAccepted;
+    if(!receipt || !this.canAllow(['supplier']))return;
+    this.setData({orderStatus:'booked'},()=>this.render());
+    wx.pageScrollTo({scrollTop:0,duration:0});
+  },
   orderStatusPick(e) {
     this.setData({ orderStatus: e.currentTarget.dataset.key });
     this.render();
@@ -2086,8 +2104,9 @@ Page({
     const res = S.confirmOrder(this.db, e.currentTarget.dataset.id);
     if (res.error) return this.toast(res.message);
     S.save(this.db);
-    this.render();
+    this.setData({lastAccepted:{id:res.order.id,no:res.order.no}},()=>this.render());
     this.toast('已接单');
+
   },
 
   rejectOrder(e) {
@@ -2358,7 +2377,7 @@ root.addEventListener('input',e=>action(e,'input'));root.addEventListener('compo
 for(let k of ['touchstart','touchend','touchmove'])root.addEventListener(k,e=>action(e,k),{passive:true})
 let file,blob;const local='tour-review:'
 function download(url,name){let a=document.createElement('a');a.href=url;a.download=name;a.click()}
-const wx={getStorageSync:k=>JSON.parse(localStorage.getItem(local+k)||'null'),setStorageSync:(k,v)=>localStorage.setItem(local+k,JSON.stringify(v)),removeStorageSync:k=>localStorage.removeItem(local+k),pageScrollTo:o=>scrollTo(0,o.scrollTop||0),onNetworkStatusChange:fn=>{for(const k of ['online','offline'])addEventListener(k,()=>fn({isConnected:navigator.onLine}))},showModal:o=>{let ok=o.showCancel===false?(alert(o.content),true):confirm(o.title+'\n'+o.content);o.success?.({confirm:ok,cancel:!ok})},setClipboardData:async o=>{try{await navigator.clipboard.writeText(o.data);o.success?.();if(!o.success)page.toast('已复制')}catch{prompt('复制内容',o.data)}},env:{USER_DATA_PATH:'演示文件'},chooseMessageFile:o=>{let i=document.createElement('input');i.type='file';i.accept='.pdf,.doc,.docx';i.onchange=()=>{file=i.files[0];if(file)o.success({tempFiles:[{name:file.name,size:file.size,path:'local'}]})};i.click()},getFileSystemManager:()=>({readFile:o=>{let r=new FileReader();r.onload=()=>o.success({data:r.result.split(',')[1]});r.onerror=o.fail;r.readAsDataURL(file)},writeFile:o=>{try{blob=new Blob([o.encoding==='base64'?Uint8Array.from(atob(o.data),c=>c.charCodeAt(0)):o.data]);if(o.filePath.endsWith('.csv'))download(URL.createObjectURL(blob),o.filePath.split('/').pop());o.success?.()}catch{ o.fail?.()}}}),openDocument:o=>download(URL.createObjectURL(blob),o.filePath.split('/').pop()),createSelectorQuery:()=>{let sel;let q={select:s=>(sel=s,q),fields:()=>q,exec:cb=>{let canvas=root.querySelector(sel);if(canvas)canvas.createImage=()=>new Image();cb([{node:canvas}])}};return q},getWindowInfo:()=>({pixelRatio:devicePixelRatio}),canvasToTempFilePath:o=>o.success({tempFilePath:o.canvas.toDataURL()}),saveImageToPhotosAlbum:o=>{download(o.filePath,'线路海报.png');o.success?.()}}
+const wx={getStorageSync:k=>JSON.parse(localStorage.getItem(local+k)||'null'),setStorageSync:(k,v)=>localStorage.setItem(local+k,JSON.stringify(v)),removeStorageSync:k=>localStorage.removeItem(local+k),pageScrollTo:o=>o.selector?document.querySelector(o.selector)?.scrollIntoView({block:'center'}):scrollTo(0,o.scrollTop||0),onNetworkStatusChange:fn=>{for(const k of ['online','offline'])addEventListener(k,()=>fn({isConnected:navigator.onLine}))},showModal:o=>{let ok=o.showCancel===false?(alert(o.content),true):confirm(o.title+'\n'+o.content);o.success?.({confirm:ok,cancel:!ok})},setClipboardData:async o=>{try{await navigator.clipboard.writeText(o.data);o.success?.();if(!o.success)page.toast('已复制')}catch{prompt('复制内容',o.data)}},env:{USER_DATA_PATH:'演示文件'},chooseMessageFile:o=>{let i=document.createElement('input');i.type='file';i.accept='.pdf,.doc,.docx';i.onchange=()=>{file=i.files[0];if(file)o.success({tempFiles:[{name:file.name,size:file.size,path:'local'}]})};i.click()},getFileSystemManager:()=>({readFile:o=>{let r=new FileReader();r.onload=()=>o.success({data:r.result.split(',')[1]});r.onerror=o.fail;r.readAsDataURL(file)},writeFile:o=>{try{blob=new Blob([o.encoding==='base64'?Uint8Array.from(atob(o.data),c=>c.charCodeAt(0)):o.data]);if(o.filePath.endsWith('.csv'))download(URL.createObjectURL(blob),o.filePath.split('/').pop());o.success?.()}catch{ o.fail?.()}}}),openDocument:o=>download(URL.createObjectURL(blob),o.filePath.split('/').pop()),createSelectorQuery:()=>{let sel;let q={select:s=>(sel=s,q),fields:()=>q,exec:cb=>{let canvas=root.querySelector(sel);if(canvas)canvas.createImage=()=>new Image();cb([{node:canvas}])}};return q},getWindowInfo:()=>({pixelRatio:devicePixelRatio}),canvasToTempFilePath:o=>o.success({tempFilePath:o.canvas.toDataURL()}),saveImageToPhotosAlbum:o=>{download(o.filePath,'线路海报.png');o.success?.()}}
 const identity=document.querySelector('#identity'),toggle=document.querySelector('#identity-toggle'),list=document.querySelector('#identity-list'),identityLabel=document.querySelector('#identity-label')
 function closeIdentity(){list.hidden=true;toggle.setAttribute('aria-expanded','false')}
 function syncIdentity(){
